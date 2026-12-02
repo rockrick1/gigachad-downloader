@@ -59,8 +59,11 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         self.fetch_button = QPushButton("Fetch playlist")
         self.download_button = QPushButton("Download pending")
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setEnabled(False)
         actions.addWidget(self.fetch_button)
         actions.addWidget(self.download_button)
+        actions.addWidget(self.cancel_button)
         actions.addStretch()
         layout.addLayout(actions)
 
@@ -79,6 +82,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         self.fetch_button.clicked.connect(self._fetch)
         self.download_button.clicked.connect(self._download)
+        self.cancel_button.clicked.connect(self.manager.cancel)
         self.manager.entries_ready.connect(self._show_entries)
         self.manager.status_changed.connect(self._update_status)
         self.manager.progress_changed.connect(self._update_progress)
@@ -151,4 +155,5 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool) -> None:
         self.fetch_button.setEnabled(not busy)
         self.download_button.setEnabled(not busy)
+        self.cancel_button.setEnabled(busy)
         self.statusBar().showMessage("Working…" if busy else "Ready")

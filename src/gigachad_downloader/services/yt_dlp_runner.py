@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,6 +21,10 @@ class YtDlpError(RuntimeError):
     pass
 
 
+class YtDlpCancelled(YtDlpError):
+    pass
+
+
 class YtDlpRunner:
     def __init__(
         self,
@@ -26,6 +33,23 @@ class YtDlpRunner:
     ):
         self.tools = tools
         self.cookies = cookies or CookieSettings()
+        self._cancel_requested = threading.Event()
+        self._process_lock = threading.Lock()
+        self._current_process: subprocess.Popen[str] | None = None
+
+    @property
+    def cancellation_requested(self) -> bool:
+        return self._cancel_requested.is_set()
+
+    def reset_cancellation(self) -> None:
+        self._cancel_requested.clear()
+
+    def cancel(self) -> None:
+        """Request cancellation and terminate the active yt-dlp process."""
+        self._cancel_requested.set()
+        with self._process_lock:
+            process = self._current_process
+        self._terminate_process(process)
 
     def _auth_args(self) -> list[str]:
         return self.cookies.yt_dlp_args()
@@ -46,15 +70,23 @@ class YtDlpRunner:
             *self._runtime_args(),
             playlist_url,
         ]
-        result = subprocess.run(args, capture_output=True, text=True, check=False)
-        if result.returncode != 0:
-            raise YtDlpError(self._error_message(result, "Playlist fetch failed"))
+        process = self._spawn(args, capture_stderr=True)
+        try:
+            stdout, stderr = process.communicate()
+            return_code = process.returncode
+        finally:
+            self._clear_process(process)
 
-        if log and result.stderr.strip():
-            log(result.stderr.strip())
+        if self.cancellation_requested and return_code != 0:
+            raise YtDlpCancelled("Playlist fetch cancelled")
+        if return_code != 0:
+            raise YtDlpError(self._error_message(stdout, stderr, return_code, "Playlist fetch failed"))
+
+        if log and stderr.strip():
+            log(stderr.strip())
 
         try:
-            payload = json.loads(result.stdout)
+            payload = json.loads(stdout)
         except json.JSONDecodeError as exc:
             raise YtDlpError(f"yt-dlp returned invalid JSON: {exc}") from exc
 
@@ -103,28 +135,62 @@ class YtDlpRunner:
             args.extend(["--ffmpeg-location", str(Path(self.tools.ffmpeg).parent)])
         args.append(item.url)
 
-        process = subprocess.Popen(
-            args,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-        assert process.stdout is not None
-        for line in process.stdout:
-            line = line.rstrip()
-            if log and line:
-                log(line)
-            if progress:
-                match = re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line)
-                if match:
-                    progress(item.video_id, float(match.group(1)), line)
+        process = self._spawn(args, capture_stderr=False)
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                line = line.rstrip()
+                if log and line:
+                    log(line)
+                if progress:
+                    match = re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line)
+                    if match:
+                        progress(item.video_id, float(match.group(1)), line)
 
-        return_code = process.wait()
+            return_code = process.wait()
+        finally:
+            self._clear_process(process)
+        if self.cancellation_requested and return_code != 0:
+            raise YtDlpCancelled("Download cancelled")
         if return_code != 0:
             raise YtDlpError(f"Download failed with exit code {return_code}")
 
+    def _spawn(self, args: list[str], *, capture_stderr: bool) -> subprocess.Popen[str]:
+        process = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE if capture_stderr else subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            start_new_session=os.name != "nt",
+        )
+        with self._process_lock:
+            self._current_process = process
+        # Handle a cancel request that arrived between the caller's check and
+        # Popen() assigning the new process as the active one.
+        if self.cancellation_requested:
+            self._terminate_process(process)
+        return process
+
+    def _terminate_process(self, process: subprocess.Popen[str] | None) -> None:
+        if not process or process.poll() is not None:
+            return
+
+        try:
+            if os.name == "nt":
+                process.terminate()
+            else:
+                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            # The process may have exited between poll() and termination.
+            pass
+
+    def _clear_process(self, process: subprocess.Popen[str]) -> None:
+        with self._process_lock:
+            if self._current_process is process:
+                self._current_process = None
+
     @staticmethod
-    def _error_message(result: subprocess.CompletedProcess[str], prefix: str) -> str:
-        details = (result.stderr or result.stdout).strip()
-        return f"{prefix}: {details or f'exit code {result.returncode}'}"
+    def _error_message(stdout: str, stderr: str, return_code: int, prefix: str) -> str:
+        details = (stderr or stdout).strip()
+        return f"{prefix}: {details or f'exit code {return_code}'}"

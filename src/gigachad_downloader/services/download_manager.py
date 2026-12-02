@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
 
 from ..core.database import CacheDatabase
 from ..core.models import DownloadStatus, PlaylistItem
-from .yt_dlp_runner import YtDlpError, YtDlpRunner
+from .yt_dlp_runner import YtDlpCancelled, YtDlpError, YtDlpRunner
 
 
 class WorkerSignals(QObject):
@@ -56,7 +56,11 @@ class DownloadManager(QObject):
     def start_fetch(self, name: str, url: str, download_dir: str) -> None:
         def work() -> None:
             playlist = self.database.ensure_playlist(name, url, download_dir)
-            items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            try:
+                items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            except YtDlpCancelled:
+                signals.log.emit("Playlist fetch cancelled")
+                return
             self.database.upsert_items(playlist.playlist_id, items)
             signals.entries.emit(items)
 
@@ -66,9 +70,16 @@ class DownloadManager(QObject):
     def start_download(self, name: str, url: str, download_dir: str) -> None:
         def work() -> None:
             playlist = self.database.ensure_playlist(name, url, download_dir)
-            items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            try:
+                items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            except YtDlpCancelled:
+                signals.log.emit("Download cancelled before entries started")
+                return
             self.database.upsert_items(playlist.playlist_id, items)
             for row in self.database.pending_items(playlist.playlist_id):
+                if self.runner.cancellation_requested:
+                    break
+
                 item = PlaylistItem(row["video_id"], row["url"], row["title"], row["position"])
                 signals.status.emit(item.video_id, DownloadStatus.DOWNLOADING.value)
                 self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.DOWNLOADING)
@@ -79,6 +90,11 @@ class DownloadManager(QObject):
                         progress=lambda video_id, percent, _message: signals.progress.emit(video_id, percent),
                         log=self._log_from(signals),
                     )
+                except YtDlpCancelled:
+                    self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.PENDING)
+                    signals.status.emit(item.video_id, DownloadStatus.PENDING.value)
+                    signals.log.emit(f"Cancelled: {item.title}")
+                    break
                 except YtDlpError as exc:
                     self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.FAILED, error=str(exc))
                     signals.status.emit(item.video_id, DownloadStatus.FAILED.value)
@@ -92,6 +108,7 @@ class DownloadManager(QObject):
     def _start_with_signals(self, work: Callable[[], None], signals: WorkerSignals) -> None:
         if self._busy:
             return
+        self.runner.reset_cancellation()
         self._busy = True
         self.busy_changed.emit(True)
         signals.finished.connect(self._job_finished, Qt.QueuedConnection)
@@ -101,6 +118,12 @@ class DownloadManager(QObject):
         signals.status.connect(self._forward_status, Qt.QueuedConnection)
         signals.progress.connect(self._forward_progress, Qt.QueuedConnection)
         self.pool.start(_Job(work, signals))
+
+    def cancel(self) -> None:
+        if not self._busy:
+            return
+        self.log_message.emit("Cancellation requested…")
+        self.runner.cancel()
 
     @staticmethod
     def _log_from(signals: WorkerSignals) -> Callable[[str], None]:
