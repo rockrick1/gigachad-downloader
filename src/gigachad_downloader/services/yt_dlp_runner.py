@@ -145,6 +145,9 @@ class YtDlpRunner:
             "--newline",
             "--no-warnings",
             "--no-playlist",
+            # Cache state decides whether an item is pending. If it is being
+            # downloaded, an existing same-name output must be replaced.
+            "--force-overwrites",
             # Some videos/clients do not expose yt-dlp's preferred default
             # combination. Prefer an audio-only stream, but fall back to the
             # best available stream so -x can still extract MP3 audio.

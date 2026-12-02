@@ -44,6 +44,7 @@ def test_download_adds_silence_filter_only_when_enabled(tmp_path: Path) -> None:
         trim_silence=True,
     )
 
+    assert "--force-overwrites" in captured[0]
     assert "--postprocessor-args" in captured[0]
     filter_args = captured[0][captured[0].index("--postprocessor-args") + 1]
     assert filter_args.startswith("ExtractAudio+ffmpeg:-af silenceremove=")
