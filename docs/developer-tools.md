@@ -47,7 +47,7 @@ tools/
     deno.exe
 ```
 
-The application’s lookup logic is in `src/gigachad_downloader/services/toolchain.py`. You can override the tool directory with `GIGACHAD_TOOLS_DIR` when needed.
+The application’s lookup logic is in `src/gigachad_downloader/services/toolchain.py`. By default, it uses a tool found on `PATH` before the bundled copy. Set `GIGACHAD_TOOLS_DIR` to explicitly prefer a custom tool directory when needed.
 
 ## Verify installed versions
 
@@ -71,7 +71,7 @@ Restart the downloader after replacing a binary so the next run resolves the upd
 
 ### The app still uses an old version
 
-Check the version in the platform-specific `tools/` directory, not only the version returned by `yt-dlp` on `PATH`. The app prefers the bundled tool when it exists.
+Check both the version on `PATH` and the version in the platform-specific `tools/` directory. The app uses `PATH` first by default; `GIGACHAD_TOOLS_DIR` changes that priority for an explicit override.
 
 ### A release asset cannot be found
 
