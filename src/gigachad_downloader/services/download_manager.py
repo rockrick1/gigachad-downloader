@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+
+from ..core.database import CacheDatabase
+from ..core.models import DownloadStatus, PlaylistItem
+from .yt_dlp_runner import YtDlpError, YtDlpRunner
+
+
+class WorkerSignals(QObject):
+    finished = Signal()
+    error = Signal(str)
+    log = Signal(str)
+    entries = Signal(object)
+    status = Signal(str, str)
+    progress = Signal(str, float)
+
+
+class _Job(QRunnable):
+    def __init__(self, work: Callable[[], None], signals: WorkerSignals):
+        super().__init__()
+        self.work = work
+        self.signals = signals
+
+    def run(self) -> None:
+        try:
+            self.work()
+        except Exception as exc:  # noqa: BLE001 - forward job failures to the UI
+            self.signals.error.emit(str(exc))
+        finally:
+            self.signals.finished.emit()
+
+
+class DownloadManager(QObject):
+    entries_ready = Signal(object)
+    status_changed = Signal(str, str)
+    progress_changed = Signal(str, float)
+    log_message = Signal(str)
+    error = Signal(str)
+    busy_changed = Signal(bool)
+
+    def __init__(self, database: CacheDatabase, runner: YtDlpRunner):
+        super().__init__()
+        self.database = database
+        self.runner = runner
+        self.pool = QThreadPool.globalInstance()
+        self._busy = False
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    def start_fetch(self, name: str, url: str, download_dir: str) -> None:
+        def work() -> None:
+            playlist = self.database.ensure_playlist(name, url, download_dir)
+            items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            self.database.upsert_items(playlist.playlist_id, items)
+            signals.entries.emit(items)
+
+        signals = WorkerSignals()
+        self._start_with_signals(work, signals)
+
+    def start_download(self, name: str, url: str, download_dir: str) -> None:
+        def work() -> None:
+            playlist = self.database.ensure_playlist(name, url, download_dir)
+            items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            self.database.upsert_items(playlist.playlist_id, items)
+            for row in self.database.pending_items(playlist.playlist_id):
+                item = PlaylistItem(row["video_id"], row["url"], row["title"], row["position"])
+                signals.status.emit(item.video_id, DownloadStatus.DOWNLOADING.value)
+                self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.DOWNLOADING)
+                try:
+                    self.runner.download(
+                        item,
+                        Path(download_dir),
+                        progress=lambda video_id, percent, _message: signals.progress.emit(video_id, percent),
+                        log=self._log_from(signals),
+                    )
+                except YtDlpError as exc:
+                    self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.FAILED, error=str(exc))
+                    signals.status.emit(item.video_id, DownloadStatus.FAILED.value)
+                    continue
+                self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.DOWNLOADED)
+                signals.status.emit(item.video_id, DownloadStatus.DOWNLOADED.value)
+
+        signals = WorkerSignals()
+        self._start_with_signals(work, signals)
+
+    def _start_with_signals(self, work: Callable[[], None], signals: WorkerSignals) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self.busy_changed.emit(True)
+        signals.finished.connect(self._job_finished, Qt.QueuedConnection)
+        signals.error.connect(self._forward_error, Qt.QueuedConnection)
+        signals.log.connect(self._forward_log, Qt.QueuedConnection)
+        signals.entries.connect(self._forward_entries, Qt.QueuedConnection)
+        signals.status.connect(self._forward_status, Qt.QueuedConnection)
+        signals.progress.connect(self._forward_progress, Qt.QueuedConnection)
+        self.pool.start(_Job(work, signals))
+
+    @staticmethod
+    def _log_from(signals: WorkerSignals) -> Callable[[str], None]:
+        return signals.log.emit
+
+    @Slot(str)
+    def _forward_error(self, message: str) -> None:
+        self.error.emit(message)
+
+    @Slot(str)
+    def _forward_log(self, message: str) -> None:
+        self.log_message.emit(message)
+
+    @Slot(object)
+    def _forward_entries(self, entries: object) -> None:
+        self.entries_ready.emit(entries)
+
+    @Slot(str, str)
+    def _forward_status(self, video_id: str, status: str) -> None:
+        self.status_changed.emit(video_id, status)
+
+    @Slot(str, float)
+    def _forward_progress(self, video_id: str, percent: float) -> None:
+        self.progress_changed.emit(video_id, percent)
+
+    @Slot()
+    def _job_finished(self) -> None:
+        self._busy = False
+        self.busy_changed.emit(False)
