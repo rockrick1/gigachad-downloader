@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -26,12 +27,38 @@ from ..services.directory_picker import choose_directory, choose_file
 from ..services.download_manager import DownloadManager
 
 
+class _EntryRowWidget(QWidget):
+    def __init__(self, entry: PlaylistItem):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setSpacing(12)
+
+        self.title_label = QLabel(entry.title)
+        self.title_label.setStyleSheet("font-weight: 600;")
+        self.status_label = QLabel()
+        self.status_label.setMinimumWidth(150)
+        self.status_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.status_label.setStyleSheet("color: #6b7280;")
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.title_label, stretch=1)
+        self.set_status(entry.status.value)
+        if entry.error:
+            self.setToolTip(entry.error)
+
+    def set_status(self, status: str) -> None:
+        self.status_label.setText(f"{status}")
+
+    def set_progress(self, percent: float) -> None:
+        self.status_label.setText(f"downloading {percent:.1f}%")
+
+
 class MainWindow(QMainWindow):
     def __init__(self, manager: DownloadManager):
         super().__init__()
         self.manager = manager
         self.preferences = QSettings("Gigachad Downloader", "Gigachad Downloader")
-        self.items_by_id: dict[str, QListWidgetItem] = {}
+        self.entry_rows: dict[str, _EntryRowWidget] = {}
         self.log_lines: list[str] = []
         self.setWindowTitle("Gigachad Downloader")
         self.resize(900, 740)
@@ -145,6 +172,8 @@ class MainWindow(QMainWindow):
         self.log_search = QLineEdit()
         self.log_search.setPlaceholderText("Filter logs by title, video ID, or error text")
         log_search_row.addWidget(self.log_search)
+        self.clear_logs_button = QPushButton("Clear logs")
+        log_search_row.addWidget(self.clear_logs_button)
         layout.addLayout(log_search_row)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
@@ -167,6 +196,7 @@ class MainWindow(QMainWindow):
         self.cancel_button.clicked.connect(self.manager.cancel)
         self.clear_history_button.clicked.connect(self._clear_history)
         self.log_search.textChanged.connect(self._refresh_logs)
+        self.clear_logs_button.clicked.connect(self._clear_logs)
         self.manager.entries_ready.connect(self._show_entries)
         self.manager.status_changed.connect(self._update_status)
         self.manager.progress_changed.connect(self._update_progress)
@@ -178,13 +208,24 @@ class MainWindow(QMainWindow):
     def _load_auth_preferences(self) -> None:
         mode_value = str(self.preferences.value("auth/mode", CookieMode.NONE.value))
         mode_index = self.auth_mode_combo.findData(mode_value)
-        self.auth_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
-
         browser_value = str(self.preferences.value("auth/browser", "chrome"))
         browser_index = self.auth_browser_combo.findData(browser_value)
-        self.auth_browser_combo.setCurrentIndex(browser_index if browser_index >= 0 else 0)
-        self.auth_spec_edit.setText(str(self.preferences.value("auth/browser_spec", "")))
-        self.cookie_file_edit.setText(str(self.preferences.value("auth/cookie_file", "")))
+
+        controls = (
+            self.auth_mode_combo,
+            self.auth_browser_combo,
+            self.auth_spec_edit,
+            self.cookie_file_edit,
+        )
+        previous_signal_states = [control.blockSignals(True) for control in controls]
+        try:
+            self.auth_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+            self.auth_browser_combo.setCurrentIndex(browser_index if browser_index >= 0 else 0)
+            self.auth_spec_edit.setText(str(self.preferences.value("auth/browser_spec", "")))
+            self.cookie_file_edit.setText(str(self.preferences.value("auth/cookie_file", "")))
+        finally:
+            for control, previous_state in zip(controls, previous_signal_states):
+                control.blockSignals(previous_state)
         self._update_auth_controls()
         self._apply_auth_settings()
 
@@ -341,7 +382,7 @@ class MainWindow(QMainWindow):
             self.playlist_summary.setText("No saved playlist selected")
             self.playlist_summary.setToolTip("")
             self.entries.clear()
-            self.items_by_id.clear()
+            self.entry_rows.clear()
             self.statusBar().showMessage("No saved playlist selected")
             return
 
@@ -386,35 +427,39 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _show_entries(self, entries: Iterable[PlaylistItem]) -> None:
         self.entries.clear()
-        self.items_by_id.clear()
+        self.entry_rows.clear()
         for entry in entries:
-            item = QListWidgetItem(f"{entry.title}  [{entry.status.value}]")
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, entry.video_id)
-            if entry.error:
-                item.setToolTip(entry.error)
+            row_widget = _EntryRowWidget(entry)
+            item.setSizeHint(row_widget.sizeHint())
             self.entries.addItem(item)
-            self.items_by_id[entry.video_id] = item
-        self.statusBar().showMessage(f"Showing {len(self.items_by_id)} cached entries")
+            self.entries.setItemWidget(item, row_widget)
+            self.entry_rows[entry.video_id] = row_widget
+        self.statusBar().showMessage(f"Showing {len(self.entry_rows)} cached entries")
 
     @Slot(str, str)
     def _update_status(self, video_id: str, status: str) -> None:
-        item = self.items_by_id.get(video_id)
-        if item:
-            title = item.text().split("  [", 1)[0]
-            item.setText(f"{title}  [{status}]")
+        row_widget = self.entry_rows.get(video_id)
+        if row_widget:
+            row_widget.set_status(status)
 
     @Slot(str, float)
     def _update_progress(self, video_id: str, percent: float) -> None:
-        item = self.items_by_id.get(video_id)
-        if item:
-            title = item.text().split("  [", 1)[0]
-            item.setText(f"{title}  [downloading {percent:.1f}%]")
+        row_widget = self.entry_rows.get(video_id)
+        if row_widget:
+            row_widget.set_progress(percent)
 
     @Slot(str)
     def _log(self, message: str) -> None:
         self.log_lines.append(message)
         if len(self.log_lines) > 2000:
             del self.log_lines[:-2000]
+        self._refresh_logs()
+
+    @Slot()
+    def _clear_logs(self) -> None:
+        self.log_lines.clear()
         self._refresh_logs()
 
     @Slot()
@@ -428,7 +473,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def _clear_entries(self) -> None:
         self.entries.clear()
-        self.items_by_id.clear()
+        self.entry_rows.clear()
         self._reload_saved_playlists()
         self.statusBar().showMessage("Cache cleared; fetch the playlist to reload entries")
 
