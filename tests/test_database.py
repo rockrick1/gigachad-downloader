@@ -38,6 +38,8 @@ def test_downloaded_status_survives_playlist_refresh(tmp_path: Path) -> None:
     row = database.list_items(playlist.playlist_id)[0]
     assert row["status"] == DownloadStatus.DOWNLOADED
     assert row["title"] == "Updated title"
+    cached_item = database.cached_items(playlist.playlist_id)[0]
+    assert cached_item.status == DownloadStatus.DOWNLOADED
 
 
 def test_youtube_playlist_url_variants_share_one_playlist_id(tmp_path: Path) -> None:

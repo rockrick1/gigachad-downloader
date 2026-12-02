@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.models import DownloadStatus, PlaylistItem
+from ..core.models import PlaylistItem
 from ..services.directory_picker import choose_directory
 from ..services.download_manager import DownloadManager
 
@@ -259,8 +259,10 @@ class MainWindow(QMainWindow):
         self.entries.clear()
         self.items_by_id.clear()
         for entry in entries:
-            item = QListWidgetItem(f"{entry.title}  [{DownloadStatus.PENDING}]")
+            item = QListWidgetItem(f"{entry.title}  [{entry.status.value}]")
             item.setData(Qt.ItemDataRole.UserRole, entry.video_id)
+            if entry.error:
+                item.setToolTip(entry.error)
             self.entries.addItem(item)
             self.items_by_id[entry.video_id] = item
         self.statusBar().showMessage(f"Fetched {len(self.items_by_id)} entries")

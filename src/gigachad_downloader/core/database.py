@@ -244,6 +244,19 @@ class CacheDatabase:
                 (playlist_id,),
             ).fetchall()
 
+    def cached_items(self, playlist_id: str) -> list[PlaylistItem]:
+        return [
+            PlaylistItem(
+                row["video_id"],
+                row["url"],
+                row["title"],
+                row["position"],
+                DownloadStatus(row["status"]),
+                row["error"],
+            )
+            for row in self.list_items(playlist_id)
+        ]
+
     def pending_items(self, playlist_id: str) -> list[sqlite3.Row]:
         with self._connect() as connection:
             return connection.execute(

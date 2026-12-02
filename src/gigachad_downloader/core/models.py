@@ -17,6 +17,8 @@ class PlaylistItem:
     url: str
     title: str
     position: int
+    status: DownloadStatus = DownloadStatus.PENDING
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -74,7 +74,7 @@ class DownloadManager(QObject):
                 raise
             self.database.record_sync_result(playlist.playlist_id, success=True)
             self.database.upsert_items(playlist.playlist_id, items)
-            signals.entries.emit(items)
+            signals.entries.emit(self.database.cached_items(playlist.playlist_id))
 
         signals = WorkerSignals()
         self._start_with_signals(work, signals)
@@ -99,6 +99,7 @@ class DownloadManager(QObject):
                 raise
             self.database.record_sync_result(playlist.playlist_id, success=True)
             self.database.upsert_items(playlist.playlist_id, items)
+            signals.entries.emit(self.database.cached_items(playlist.playlist_id))
             for row in self.database.pending_items(playlist.playlist_id):
                 if self.runner.cancellation_requested:
                     break
