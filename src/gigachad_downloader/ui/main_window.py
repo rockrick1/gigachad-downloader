@@ -159,12 +159,17 @@ class MainWindow(QMainWindow):
         self.retry_failed_checkbox = QCheckBox("Retry failed")
         self.retry_failed_checkbox.setChecked(True)
         self.retry_failed_checkbox.setToolTip("Include entries that failed in a previous download run.")
+        self.trim_silence_checkbox = QCheckBox("Trim silence")
+        self.trim_silence_checkbox.setToolTip(
+            "Remove longer quiet sections from the beginning and end of downloaded audio."
+        )
         self.cancel_button = QPushButton("Cancel")
         self.clear_history_button = QPushButton("Clear history")
         self.cancel_button.setEnabled(False)
         actions.addWidget(self.fetch_button)
         actions.addWidget(self.download_button)
         actions.addWidget(self.retry_failed_checkbox)
+        actions.addWidget(self.trim_silence_checkbox)
         actions.addWidget(self.cancel_button)
         actions.addWidget(self.clear_history_button)
         actions.addStretch()
@@ -197,6 +202,7 @@ class MainWindow(QMainWindow):
         self.cookie_file_edit.textChanged.connect(self._auth_settings_changed)
         self.auth_test_button.clicked.connect(self._test_authentication)
         self.retry_failed_checkbox.stateChanged.connect(self._retry_failed_changed)
+        self.trim_silence_checkbox.stateChanged.connect(self._trim_silence_changed)
         self.playlist_combo.currentIndexChanged.connect(self._load_selected_playlist)
         self.save_button.clicked.connect(self._save_playlist)
         self.delete_button.clicked.connect(self._delete_selected_playlist)
@@ -239,19 +245,29 @@ class MainWindow(QMainWindow):
         self._apply_auth_settings()
 
     def _load_download_preferences(self) -> None:
-        value = self.preferences.value("download/retry_failed", True)
-        if isinstance(value, bool):
-            checked = value
-        else:
-            checked = str(value).strip().casefold() in {"1", "true", "yes", "on"}
-        previous_signal_state = self.retry_failed_checkbox.blockSignals(True)
+        retry_failed = self._preference_bool("download/retry_failed", True)
+        trim_silence = self._preference_bool("download/trim_silence", False)
+        previous_retry_signal_state = self.retry_failed_checkbox.blockSignals(True)
+        previous_trim_signal_state = self.trim_silence_checkbox.blockSignals(True)
         try:
-            self.retry_failed_checkbox.setChecked(checked)
+            self.retry_failed_checkbox.setChecked(retry_failed)
+            self.trim_silence_checkbox.setChecked(trim_silence)
         finally:
-            self.retry_failed_checkbox.blockSignals(previous_signal_state)
+            self.retry_failed_checkbox.blockSignals(previous_retry_signal_state)
+            self.trim_silence_checkbox.blockSignals(previous_trim_signal_state)
+
+    def _preference_bool(self, key: str, default: bool) -> bool:
+        value = self.preferences.value(key, default)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().casefold() in {"1", "true", "yes", "on"}
 
     def _retry_failed_changed(self, state: int) -> None:
         self.preferences.setValue("download/retry_failed", bool(state))
+        self.preferences.sync()
+
+    def _trim_silence_changed(self, state: int) -> None:
+        self.preferences.setValue("download/trim_silence", bool(state))
         self.preferences.sync()
 
     def _current_cookie_settings(self) -> CookieSettings:
@@ -339,7 +355,11 @@ class MainWindow(QMainWindow):
     def _download(self) -> None:
         inputs = self._valid_inputs()
         if inputs:
-            self.manager.start_download(*inputs, retry_failed=self.retry_failed_checkbox.isChecked())
+            self.manager.start_download(
+                *inputs,
+                retry_failed=self.retry_failed_checkbox.isChecked(),
+                trim_silence=self.trim_silence_checkbox.isChecked(),
+            )
 
     def _save_playlist(self) -> None:
         inputs = self._valid_inputs()

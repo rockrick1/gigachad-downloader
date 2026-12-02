@@ -17,6 +17,15 @@ from .auth import CookieSettings
 ProgressCallback = Callable[[str, float, str], None]
 LogCallback = Callable[[str], None]
 
+# Conservative defaults: remove only half a second or more of audio below
+# -50 dB at the beginning and end, while preserving up to one second around
+# each detected boundary so quiet fades are not cut into.
+SILENCE_REMOVAL_FILTER = (
+    "silenceremove="
+    "start_periods=1:start_duration=0.5:start_threshold=-50dB:start_silence=1:"
+    "stop_periods=1:stop_duration=0.5:stop_threshold=-50dB:stop_silence=1"
+)
+
 
 class YtDlpError(RuntimeError):
     pass
@@ -127,6 +136,7 @@ class YtDlpRunner:
         *,
         progress: ProgressCallback | None = None,
         log: LogCallback | None = None,
+        trim_silence: bool = False,
     ) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
         output_template = output_dir / "%(title).200B.%(ext)s"
@@ -148,6 +158,13 @@ class YtDlpRunner:
             *self._auth_args(),
             *self._runtime_args(),
         ]
+        if trim_silence:
+            args.extend(
+                [
+                    "--postprocessor-args",
+                    f"ExtractAudio+ffmpeg:-af {SILENCE_REMOVAL_FILTER}",
+                ]
+            )
         if self.tools.ffmpeg:
             args.extend(["--ffmpeg-location", str(Path(self.tools.ffmpeg).parent)])
         args.append(item.url)

@@ -87,6 +87,7 @@ class DownloadManager(QObject):
         download_dir: str,
         *,
         retry_failed: bool = True,
+        trim_silence: bool = False,
     ) -> None:
         def work() -> None:
             playlist = self.database.ensure_playlist(name, url, download_dir)
@@ -121,6 +122,7 @@ class DownloadManager(QObject):
                         Path(download_dir),
                         progress=lambda video_id, percent, _message: signals.progress.emit(video_id, percent),
                         log=self._log_from(signals),
+                        trim_silence=trim_silence,
                     )
                 except YtDlpCancelled:
                     self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.PENDING)
