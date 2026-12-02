@@ -46,3 +46,12 @@ Use the `Save` button to keep a playlist name, URL, and download folder in the l
 - `Delete` removes the saved playlist and its cached entries but does not delete media files.
 
 The database is stored at `~/.local/share/gigachad-downloader/cache.sqlite3` on Linux and under `%APPDATA%\\gigachad-downloader\\cache.sqlite3` on Windows.
+
+## Authentication
+
+The `Authentication` section supports two ways to provide YouTube session cookies:
+
+- `Browser cookies` reads the selected browser profile through yt-dlp. Leave the advanced browser spec empty for the default profile, or use values such as `chrome:Default` when a specific profile/keyring is needed.
+- `Cookie file` accepts a Netscape-format `cookies.txt` file. The application stores only its path, not the cookie contents.
+
+The selected authentication mode is persisted in the application settings and is applied to both playlist refreshes and downloads. `Test authentication` fetches playlist metadata without downloading media. Do not commit cookie files or browser profile data to the repository.

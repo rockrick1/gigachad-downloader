@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import QSettings, Qt, Slot
 from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.models import PlaylistItem
-from ..services.directory_picker import choose_directory
+from ..services.auth import CookieMode, CookieSettings, SUPPORTED_BROWSERS
+from ..services.directory_picker import choose_directory, choose_file
 from ..services.download_manager import DownloadManager
 
 
@@ -29,12 +30,14 @@ class MainWindow(QMainWindow):
     def __init__(self, manager: DownloadManager):
         super().__init__()
         self.manager = manager
+        self.preferences = QSettings("Gigachad Downloader", "Gigachad Downloader")
         self.items_by_id: dict[str, QListWidgetItem] = {}
         self.log_lines: list[str] = []
         self.setWindowTitle("Gigachad Downloader")
-        self.resize(900, 620)
+        self.resize(900, 740)
         self._build_ui()
         self._connect_signals()
+        self._load_auth_preferences()
         self._reload_saved_playlists()
 
     def _build_ui(self) -> None:
@@ -71,6 +74,54 @@ class MainWindow(QMainWindow):
         form.addRow("Download folder", output_row)
         layout.addWidget(settings)
 
+        self.auth_group = QGroupBox("Authentication")
+        auth_form = QFormLayout(self.auth_group)
+        self.auth_mode_combo = QComboBox()
+        self.auth_mode_combo.addItem("No cookies", CookieMode.NONE.value)
+        self.auth_mode_combo.addItem("Browser cookies", CookieMode.BROWSER.value)
+        self.auth_mode_combo.addItem("Cookie file", CookieMode.FILE.value)
+        auth_form.addRow("Cookie mode", self.auth_mode_combo)
+
+        self.auth_browser_combo = QComboBox()
+        for browser in SUPPORTED_BROWSERS:
+            self.auth_browser_combo.addItem(browser.title(), browser)
+        chrome_index = self.auth_browser_combo.findData("chrome")
+        if chrome_index >= 0:
+            self.auth_browser_combo.setCurrentIndex(chrome_index)
+        self.auth_spec_edit = QLineEdit()
+        self.auth_spec_edit.setPlaceholderText("Optional profile/keyring, e.g. chrome:Default")
+        self.auth_spec_edit.setToolTip(
+            "Optional yt-dlp browser spec. Leave empty to use the selected browser. "
+            "Examples: chrome:Default or chrome+gnomekeyring:Default"
+        )
+        browser_row = QHBoxLayout()
+        browser_row.addWidget(self.auth_browser_combo)
+        browser_row.addWidget(self.auth_spec_edit, stretch=1)
+        self.auth_browser_widget = QWidget()
+        self.auth_browser_widget.setLayout(browser_row)
+        auth_form.addRow("Browser", self.auth_browser_widget)
+
+        self.cookie_file_edit = QLineEdit()
+        self.cookie_file_edit.setPlaceholderText("Netscape-format cookies.txt")
+        cookie_browse_button = QPushButton("Browse…")
+        cookie_browse_button.clicked.connect(self._browse_cookie_file)
+        cookie_file_row = QHBoxLayout()
+        cookie_file_row.addWidget(self.cookie_file_edit)
+        cookie_file_row.addWidget(cookie_browse_button)
+        self.cookie_file_widget = QWidget()
+        self.cookie_file_widget.setLayout(cookie_file_row)
+        auth_form.addRow("Cookie file", self.cookie_file_widget)
+
+        self.auth_test_button = QPushButton("Test authentication")
+        self.auth_test_button.setToolTip(
+            "Fetch playlist metadata with the selected cookie settings without downloading media."
+        )
+        self.auth_status_label = QLabel()
+        self.auth_status_label.setWordWrap(True)
+        auth_form.addRow("", self.auth_test_button)
+        auth_form.addRow("Status", self.auth_status_label)
+        layout.addWidget(self.auth_group)
+
         actions = QHBoxLayout()
         self.fetch_button = QPushButton("Refresh playlist")
         self.download_button = QPushButton("Download new")
@@ -103,6 +154,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
     def _connect_signals(self) -> None:
+        self.auth_mode_combo.currentIndexChanged.connect(self._auth_settings_changed)
+        self.auth_browser_combo.currentIndexChanged.connect(self._auth_settings_changed)
+        self.auth_spec_edit.textChanged.connect(self._auth_settings_changed)
+        self.cookie_file_edit.textChanged.connect(self._auth_settings_changed)
+        self.auth_test_button.clicked.connect(self._test_authentication)
         self.playlist_combo.currentIndexChanged.connect(self._load_selected_playlist)
         self.save_button.clicked.connect(self._save_playlist)
         self.delete_button.clicked.connect(self._delete_selected_playlist)
@@ -118,6 +174,75 @@ class MainWindow(QMainWindow):
         self.manager.error.connect(self._show_error)
         self.manager.busy_changed.connect(self._set_busy)
         self.manager.cache_cleared.connect(self._clear_entries)
+
+    def _load_auth_preferences(self) -> None:
+        mode_value = str(self.preferences.value("auth/mode", CookieMode.NONE.value))
+        mode_index = self.auth_mode_combo.findData(mode_value)
+        self.auth_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+
+        browser_value = str(self.preferences.value("auth/browser", "chrome"))
+        browser_index = self.auth_browser_combo.findData(browser_value)
+        self.auth_browser_combo.setCurrentIndex(browser_index if browser_index >= 0 else 0)
+        self.auth_spec_edit.setText(str(self.preferences.value("auth/browser_spec", "")))
+        self.cookie_file_edit.setText(str(self.preferences.value("auth/cookie_file", "")))
+        self._update_auth_controls()
+        self._apply_auth_settings()
+
+    def _current_cookie_settings(self) -> CookieSettings:
+        mode = CookieMode(str(self.auth_mode_combo.currentData()))
+        if mode == CookieMode.BROWSER:
+            browser = str(self.auth_browser_combo.currentData() or "chrome")
+            value = self.auth_spec_edit.text().strip() or browser
+            return CookieSettings(mode, value)
+        if mode == CookieMode.FILE:
+            return CookieSettings(mode, self.cookie_file_edit.text().strip())
+        return CookieSettings()
+
+    def _auth_settings_changed(self, *_args: object) -> None:
+        self._update_auth_controls()
+        self._apply_auth_settings()
+
+    def _update_auth_controls(self) -> None:
+        mode = CookieMode(str(self.auth_mode_combo.currentData()))
+        browser_enabled = mode == CookieMode.BROWSER
+        file_enabled = mode == CookieMode.FILE
+        self.auth_browser_widget.setVisible(browser_enabled)
+        self.cookie_file_widget.setVisible(file_enabled)
+
+    def _apply_auth_settings(self) -> None:
+        cookies = self._current_cookie_settings()
+        self.manager.set_cookies(cookies)
+        self.preferences.setValue("auth/mode", cookies.mode.value)
+        self.preferences.setValue("auth/browser", str(self.auth_browser_combo.currentData() or "chrome"))
+        self.preferences.setValue("auth/browser_spec", self.auth_spec_edit.text().strip())
+        self.preferences.setValue("auth/cookie_file", self.cookie_file_edit.text().strip())
+        self.preferences.sync()
+
+        if cookies.mode == CookieMode.NONE:
+            self.auth_status_label.setText("No cookies will be sent to yt-dlp.")
+        elif cookies.mode == CookieMode.BROWSER:
+            self.auth_status_label.setText(f"Using browser cookies: {cookies.value}")
+        elif cookies.value:
+            self.auth_status_label.setText(f"Using cookie file: {self.cookie_file_edit.text().strip()}")
+        else:
+            self.auth_status_label.setText("Choose a Netscape-format cookie file.")
+
+    def _browse_cookie_file(self) -> None:
+        filename = choose_file(
+            self,
+            "Choose cookies file",
+            self.cookie_file_edit.text().strip(),
+            "Netscape cookies (*.txt *.cookies);;All files (*)",
+        )
+        if filename:
+            self.cookie_file_edit.setText(filename)
+
+    def _test_authentication(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url:
+            self._show_error("Enter a playlist URL before testing authentication.")
+            return
+        self.manager.start_auth_test(url)
 
     def _browse_output(self) -> None:
         directory = choose_directory(self, "Choose download folder", self.output_edit.text().strip())
@@ -321,6 +446,7 @@ class MainWindow(QMainWindow):
         self.playlist_combo.setEnabled(not busy)
         self.save_button.setEnabled(not busy)
         self.delete_button.setEnabled(not busy)
+        self.auth_group.setEnabled(not busy)
         if not busy:
             self._reload_saved_playlists()
         self.statusBar().showMessage("Working…" if busy else "Ready")

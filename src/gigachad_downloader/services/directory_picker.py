@@ -25,6 +25,22 @@ def choose_directory(parent: QWidget, caption: str, initial: str = "") -> str:
     )
 
 
+def choose_file(
+    parent: QWidget,
+    caption: str,
+    initial: str = "",
+    file_filter: str = "All files (*)",
+) -> str:
+    """Open the platform-native file picker and return the selected path."""
+    filename, _selected_filter = QFileDialog.getOpenFileName(
+        parent,
+        caption,
+        initial,
+        file_filter,
+    )
+    return filename
+
+
 def _choose_linux_directory(caption: str, initial: str) -> str | None:
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
     home = initial or str(Path.home())

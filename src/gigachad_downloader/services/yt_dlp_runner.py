@@ -38,6 +38,9 @@ class YtDlpRunner:
         self._process_lock = threading.Lock()
         self._current_process: subprocess.Popen[str] | None = None
 
+    def set_cookies(self, cookies: CookieSettings) -> None:
+        self.cookies = cookies
+
     @property
     def cancellation_requested(self) -> bool:
         return self._cancel_requested.is_set()

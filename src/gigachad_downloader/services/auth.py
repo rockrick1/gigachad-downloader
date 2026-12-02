@@ -10,6 +10,19 @@ class CookieMode(StrEnum):
     BROWSER = "browser"
 
 
+SUPPORTED_BROWSERS = (
+    "brave",
+    "chrome",
+    "chromium",
+    "edge",
+    "firefox",
+    "opera",
+    "safari",
+    "vivaldi",
+    "whale",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CookieSettings:
     mode: CookieMode = CookieMode.NONE

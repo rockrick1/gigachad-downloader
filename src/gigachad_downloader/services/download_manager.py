@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
 
 from ..core.database import CacheDatabase
 from ..core.models import DownloadStatus, Playlist, PlaylistItem
+from .auth import CookieSettings
 from .yt_dlp_runner import YtDlpCancelled, YtDlpError, YtDlpRunner
 
 
@@ -136,6 +137,20 @@ class DownloadManager(QObject):
         signals = WorkerSignals()
         self._start_with_signals(work, signals)
 
+    def start_auth_test(self, url: str) -> None:
+        def work() -> None:
+            try:
+                items = self.runner.fetch_playlist(url, log=self._log_from(signals))
+            except YtDlpCancelled:
+                signals.log.emit("Authentication test cancelled")
+                return
+            signals.log.emit(
+                f"Authentication test succeeded: yt-dlp read {len(items)} playlist entries."
+            )
+
+        signals = WorkerSignals()
+        self._start_with_signals(work, signals)
+
     def _start_with_signals(self, work: Callable[[], None], signals: WorkerSignals) -> None:
         if self._busy:
             return
@@ -155,6 +170,9 @@ class DownloadManager(QObject):
             return
         self.log_message.emit("Cancellation requested…")
         self.runner.cancel()
+
+    def set_cookies(self, cookies: CookieSettings) -> None:
+        self.runner.set_cookies(cookies)
 
     def clear_playlist_cache(self, url: str) -> None:
         if self._busy:
