@@ -128,6 +128,7 @@ class MainWindow(QMainWindow):
         browser_row.addWidget(self.auth_spec_edit, stretch=1)
         self.auth_browser_widget = QWidget()
         self.auth_browser_widget.setLayout(browser_row)
+        self.auth_browser_row = auth_form.rowCount()
         auth_form.addRow("Browser", self.auth_browser_widget)
 
         self.cookie_file_edit = QLineEdit()
@@ -139,6 +140,7 @@ class MainWindow(QMainWindow):
         cookie_file_row.addWidget(cookie_browse_button)
         self.cookie_file_widget = QWidget()
         self.cookie_file_widget.setLayout(cookie_file_row)
+        self.cookie_file_row = auth_form.rowCount()
         auth_form.addRow("Cookie file", self.cookie_file_widget)
 
         self.auth_test_button = QPushButton("Test authentication")
@@ -270,8 +272,12 @@ class MainWindow(QMainWindow):
         mode = CookieMode(str(self.auth_mode_combo.currentData()))
         browser_enabled = mode == CookieMode.BROWSER
         file_enabled = mode == CookieMode.FILE
-        self.auth_browser_widget.setVisible(browser_enabled)
-        self.cookie_file_widget.setVisible(file_enabled)
+        # Hide the complete form rows so their labels do not remain behind as
+        # empty options when switching authentication modes.
+        auth_form = self.auth_group.layout()
+        assert isinstance(auth_form, QFormLayout)
+        auth_form.setRowVisible(self.auth_browser_row, browser_enabled)
+        auth_form.setRowVisible(self.cookie_file_row, file_enabled)
 
     def _apply_auth_settings(self) -> None:
         cookies = self._current_cookie_settings()
