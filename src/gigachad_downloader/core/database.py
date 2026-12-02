@@ -257,15 +257,19 @@ class CacheDatabase:
             for row in self.list_items(playlist_id)
         ]
 
-    def pending_items(self, playlist_id: str) -> list[sqlite3.Row]:
+    def pending_items(self, playlist_id: str, *, retry_failed: bool = True) -> list[sqlite3.Row]:
+        statuses = [DownloadStatus.PENDING]
+        if retry_failed:
+            statuses.append(DownloadStatus.FAILED)
+        placeholders = ", ".join("?" for _ in statuses)
         with self._connect() as connection:
             return connection.execute(
-                """
+                f"""
                 SELECT * FROM videos
-                WHERE playlist_id = ? AND status IN (?, ?)
+                WHERE playlist_id = ? AND status IN ({placeholders})
                 ORDER BY position ASC
                 """,
-                (playlist_id, DownloadStatus.PENDING, DownloadStatus.FAILED),
+                (playlist_id, *statuses),
             ).fetchall()
 
     def clear_playlist_history(self, playlist_id: str) -> int:

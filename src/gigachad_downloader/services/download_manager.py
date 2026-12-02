@@ -80,7 +80,14 @@ class DownloadManager(QObject):
         signals = WorkerSignals()
         self._start_with_signals(work, signals)
 
-    def start_download(self, name: str, url: str, download_dir: str) -> None:
+    def start_download(
+        self,
+        name: str,
+        url: str,
+        download_dir: str,
+        *,
+        retry_failed: bool = True,
+    ) -> None:
         def work() -> None:
             playlist = self.database.ensure_playlist(name, url, download_dir)
             self.database.record_sync_started(playlist.playlist_id)
@@ -101,7 +108,7 @@ class DownloadManager(QObject):
             self.database.record_sync_result(playlist.playlist_id, success=True)
             self.database.upsert_items(playlist.playlist_id, items)
             signals.entries.emit(self.database.cached_items(playlist.playlist_id))
-            for row in self.database.pending_items(playlist.playlist_id):
+            for row in self.database.pending_items(playlist.playlist_id, retry_failed=retry_failed):
                 if self.runner.cancellation_requested:
                     break
 

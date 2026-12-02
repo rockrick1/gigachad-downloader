@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QComboBox,
+    QCheckBox,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -65,6 +66,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._connect_signals()
         self._load_auth_preferences()
+        self._load_download_preferences()
         self._reload_saved_playlists()
 
     def _build_ui(self) -> None:
@@ -152,11 +154,15 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         self.fetch_button = QPushButton("Refresh playlist")
         self.download_button = QPushButton("Download new")
+        self.retry_failed_checkbox = QCheckBox("Retry failed")
+        self.retry_failed_checkbox.setChecked(True)
+        self.retry_failed_checkbox.setToolTip("Include entries that failed in a previous download run.")
         self.cancel_button = QPushButton("Cancel")
         self.clear_history_button = QPushButton("Clear history")
         self.cancel_button.setEnabled(False)
         actions.addWidget(self.fetch_button)
         actions.addWidget(self.download_button)
+        actions.addWidget(self.retry_failed_checkbox)
         actions.addWidget(self.cancel_button)
         actions.addWidget(self.clear_history_button)
         actions.addStretch()
@@ -188,6 +194,7 @@ class MainWindow(QMainWindow):
         self.auth_spec_edit.textChanged.connect(self._auth_settings_changed)
         self.cookie_file_edit.textChanged.connect(self._auth_settings_changed)
         self.auth_test_button.clicked.connect(self._test_authentication)
+        self.retry_failed_checkbox.stateChanged.connect(self._retry_failed_changed)
         self.playlist_combo.currentIndexChanged.connect(self._load_selected_playlist)
         self.save_button.clicked.connect(self._save_playlist)
         self.delete_button.clicked.connect(self._delete_selected_playlist)
@@ -228,6 +235,22 @@ class MainWindow(QMainWindow):
                 control.blockSignals(previous_state)
         self._update_auth_controls()
         self._apply_auth_settings()
+
+    def _load_download_preferences(self) -> None:
+        value = self.preferences.value("download/retry_failed", True)
+        if isinstance(value, bool):
+            checked = value
+        else:
+            checked = str(value).strip().casefold() in {"1", "true", "yes", "on"}
+        previous_signal_state = self.retry_failed_checkbox.blockSignals(True)
+        try:
+            self.retry_failed_checkbox.setChecked(checked)
+        finally:
+            self.retry_failed_checkbox.blockSignals(previous_signal_state)
+
+    def _retry_failed_changed(self, state: int) -> None:
+        self.preferences.setValue("download/retry_failed", bool(state))
+        self.preferences.sync()
 
     def _current_cookie_settings(self) -> CookieSettings:
         mode = CookieMode(str(self.auth_mode_combo.currentData()))
@@ -310,7 +333,7 @@ class MainWindow(QMainWindow):
     def _download(self) -> None:
         inputs = self._valid_inputs()
         if inputs:
-            self.manager.start_download(*inputs)
+            self.manager.start_download(*inputs, retry_failed=self.retry_failed_checkbox.isChecked())
 
     def _save_playlist(self) -> None:
         inputs = self._valid_inputs()
@@ -492,6 +515,7 @@ class MainWindow(QMainWindow):
         self.save_button.setEnabled(not busy)
         self.delete_button.setEnabled(not busy)
         self.auth_group.setEnabled(not busy)
+        self.retry_failed_checkbox.setEnabled(not busy)
         if not busy:
             self._reload_saved_playlists()
         self.statusBar().showMessage("Working…" if busy else "Ready")

@@ -52,6 +52,7 @@ Use the `Save` button to keep a playlist name, URL, and download folder in the l
 
 - `Refresh playlist` fetches the current playlist entries without downloading them.
 - `Download new` refreshes the playlist and downloads only pending or failed entries.
+- `Retry failed` controls whether entries from previous failed runs are attempted again.
 - `Clear history` removes the cached download history but does not delete media files.
 - `Delete` removes the saved playlist and its cached entries but does not delete media files.
 
