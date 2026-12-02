@@ -34,6 +34,14 @@ Run tests with:
 python -m pytest
 ```
 
+Update the developer tool bundle with:
+
+```bash
+python3 scripts/update_tools.py
+```
+
+Use `--dry-run` to inspect the releases without changing files, or `--channel nightly` to use the yt-dlp nightly channel.
+
 The application looks for `yt-dlp`, `ffmpeg`, `ffprobe`, and `deno` in `tools/` first and then on `PATH`. The exact per-platform tool layout is documented in `tools/README.md`.
 
 ## Saved playlists
