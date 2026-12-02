@@ -44,6 +44,8 @@ Use `--dry-run` to inspect the releases without changing files, or `--channel ni
 
 The application looks for `yt-dlp`, `ffmpeg`, `ffprobe`, and `deno` in `tools/` first and then on `PATH`. The exact per-platform tool layout is documented in `tools/README.md`.
 
+Developer tool maintenance is documented in [docs/developer-tools.md](docs/developer-tools.md).
+
 ## Saved playlists
 
 Use the `Save` button to keep a playlist name, URL, and download folder in the local SQLite database. Select it from the `Saved playlist` dropdown on later runs; the fields are restored automatically.
