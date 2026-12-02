@@ -215,6 +215,9 @@ class MainWindow(QMainWindow):
             self.output_edit.clear()
             self.playlist_summary.setText("No saved playlist selected")
             self.playlist_summary.setToolTip("")
+            self.entries.clear()
+            self.items_by_id.clear()
+            self.statusBar().showMessage("No saved playlist selected")
             return
 
         playlist = self.manager.database.get_playlist(playlist_id)
@@ -236,6 +239,7 @@ class MainWindow(QMainWindow):
             summary += f" · Last attempt: {playlist.last_sync_at}"
         self.playlist_summary.setText(summary)
         self.playlist_summary.setToolTip(playlist.last_sync_error or "")
+        self._show_entries(self.manager.database.cached_items(playlist.playlist_id))
 
     def _clear_history(self) -> None:
         url = self.url_edit.text().strip()
@@ -265,7 +269,7 @@ class MainWindow(QMainWindow):
                 item.setToolTip(entry.error)
             self.entries.addItem(item)
             self.items_by_id[entry.video_id] = item
-        self.statusBar().showMessage(f"Fetched {len(self.items_by_id)} entries")
+        self.statusBar().showMessage(f"Showing {len(self.items_by_id)} cached entries")
 
     @Slot(str, str)
     def _update_status(self, video_id: str, status: str) -> None:
