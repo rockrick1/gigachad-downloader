@@ -25,6 +25,9 @@ class Playlist:
     name: str
     url: str
     download_dir: str
+    last_sync_at: str | None = None
+    last_success_at: str | None = None
+    last_sync_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

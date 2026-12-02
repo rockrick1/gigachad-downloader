@@ -35,3 +35,14 @@ python -m pytest
 ```
 
 The application looks for `yt-dlp`, `ffmpeg`, `ffprobe`, and `deno` in `tools/` first and then on `PATH`. The exact per-platform tool layout is documented in `tools/README.md`.
+
+## Saved playlists
+
+Use the `Save` button to keep a playlist name, URL, and download folder in the local SQLite database. Select it from the `Saved playlist` dropdown on later runs; the fields are restored automatically.
+
+- `Refresh playlist` fetches the current playlist entries without downloading them.
+- `Download new` refreshes the playlist and downloads only pending or failed entries.
+- `Clear history` removes the cached download history but does not delete media files.
+- `Delete` removes the saved playlist and its cached entries but does not delete media files.
+
+The database is stored at `~/.local/share/gigachad-downloader/cache.sqlite3` on Linux and under `%APPDATA%\\gigachad-downloader\\cache.sqlite3` on Windows.

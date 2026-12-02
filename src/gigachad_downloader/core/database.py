@@ -35,6 +35,8 @@ def playlist_id_for_url(url: str) -> str:
 class CacheDatabase:
     """Small SQLite repository with transaction boundaries around mutations."""
 
+    SCHEMA_VERSION = 2
+
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -50,8 +52,6 @@ class CacheDatabase:
         with self._connect() as connection:
             connection.executescript(
                 """
-                PRAGMA user_version = 1;
-
                 CREATE TABLE IF NOT EXISTS playlists (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -79,6 +79,19 @@ class CacheDatabase:
                     ON videos (playlist_id, status, position);
                 """
             )
+            schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if schema_version < 2:
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(playlists)").fetchall()
+                }
+                if "last_sync_at" not in columns:
+                    connection.execute("ALTER TABLE playlists ADD COLUMN last_sync_at TEXT")
+                if "last_success_at" not in columns:
+                    connection.execute("ALTER TABLE playlists ADD COLUMN last_success_at TEXT")
+                if "last_sync_error" not in columns:
+                    connection.execute("ALTER TABLE playlists ADD COLUMN last_sync_error TEXT")
+                connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
             connection.execute(
                 """
                 UPDATE videos
@@ -115,12 +128,92 @@ class CacheDatabase:
         normalized_url = normalize_playlist_url(url)
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT id, name, url, download_dir FROM playlists WHERE url = ?",
+                """
+                SELECT id, name, url, download_dir, last_sync_at, last_success_at, last_sync_error
+                FROM playlists
+                WHERE url = ?
+                """,
                 (normalized_url,),
             ).fetchone()
         if row is None:
             return None
-        return Playlist(row["id"], row["name"], row["url"], row["download_dir"])
+        return self._playlist_from_row(row)
+
+    def get_playlist(self, playlist_id: str) -> Playlist | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT id, name, url, download_dir, last_sync_at, last_success_at, last_sync_error
+                FROM playlists
+                WHERE id = ?
+                """,
+                (playlist_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._playlist_from_row(row)
+
+    def list_playlists(self) -> list[Playlist]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, name, url, download_dir, last_sync_at, last_success_at, last_sync_error
+                FROM playlists
+                ORDER BY name COLLATE NOCASE, url
+                """
+            ).fetchall()
+        return [self._playlist_from_row(row) for row in rows]
+
+    def playlist_counts(self, playlist_id: str) -> dict[str, int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT status, COUNT(*) AS count
+                FROM videos
+                WHERE playlist_id = ?
+                GROUP BY status
+                """,
+                (playlist_id,),
+            ).fetchall()
+        counts = {status.value: 0 for status in DownloadStatus}
+        counts["total"] = 0
+        for row in rows:
+            counts[row["status"]] = row["count"]
+            counts["total"] += row["count"]
+        return counts
+
+    def record_sync_started(self, playlist_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE playlists
+                SET last_sync_at = ?, last_sync_error = NULL
+                WHERE id = ?
+                """,
+                (_now(), playlist_id),
+            )
+
+    def record_sync_result(self, playlist_id: str, *, success: bool, error: str | None = None) -> None:
+        timestamp = _now()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE playlists
+                SET last_sync_at = ?,
+                    last_success_at = CASE WHEN ? THEN ? ELSE last_success_at END,
+                    last_sync_error = ?
+                WHERE id = ?
+                """,
+                (timestamp, success, timestamp if success else None, error, playlist_id),
+            )
+
+    def delete_playlist(self, playlist_id: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM playlists WHERE id = ?",
+                (playlist_id,),
+            )
+            return cursor.rowcount > 0
 
     def upsert_items(self, playlist_id: str, items: Iterable[PlaylistItem]) -> None:
         timestamp = _now()
@@ -190,3 +283,15 @@ class CacheDatabase:
                 """,
                 (status, output_path, error, downloaded_at, playlist_id, video_id),
             )
+
+    @staticmethod
+    def _playlist_from_row(row: sqlite3.Row) -> Playlist:
+        return Playlist(
+            row["id"],
+            row["name"],
+            row["url"],
+            row["download_dir"],
+            row["last_sync_at"],
+            row["last_success_at"],
+            row["last_sync_error"],
+        )

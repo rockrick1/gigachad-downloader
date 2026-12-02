@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
 
 from ..core.database import CacheDatabase
-from ..core.models import DownloadStatus, PlaylistItem
+from ..core.models import DownloadStatus, Playlist, PlaylistItem
 from .yt_dlp_runner import YtDlpCancelled, YtDlpError, YtDlpRunner
 
 
@@ -57,11 +57,22 @@ class DownloadManager(QObject):
     def start_fetch(self, name: str, url: str, download_dir: str) -> None:
         def work() -> None:
             playlist = self.database.ensure_playlist(name, url, download_dir)
+            self.database.record_sync_started(playlist.playlist_id)
             try:
                 items = self.runner.fetch_playlist(url, log=self._log_from(signals))
             except YtDlpCancelled:
+                self.database.record_sync_result(
+                    playlist.playlist_id,
+                    success=False,
+                    error="Playlist fetch cancelled",
+                )
                 signals.log.emit("Playlist fetch cancelled")
                 return
+            except YtDlpError as exc:
+                failure = str(exc).strip() or "Unknown playlist fetch error"
+                self.database.record_sync_result(playlist.playlist_id, success=False, error=failure)
+                raise
+            self.database.record_sync_result(playlist.playlist_id, success=True)
             self.database.upsert_items(playlist.playlist_id, items)
             signals.entries.emit(items)
 
@@ -71,11 +82,22 @@ class DownloadManager(QObject):
     def start_download(self, name: str, url: str, download_dir: str) -> None:
         def work() -> None:
             playlist = self.database.ensure_playlist(name, url, download_dir)
+            self.database.record_sync_started(playlist.playlist_id)
             try:
                 items = self.runner.fetch_playlist(url, log=self._log_from(signals))
             except YtDlpCancelled:
+                self.database.record_sync_result(
+                    playlist.playlist_id,
+                    success=False,
+                    error="Download cancelled before entries started",
+                )
                 signals.log.emit("Download cancelled before entries started")
                 return
+            except YtDlpError as exc:
+                failure = str(exc).strip() or "Unknown playlist fetch error"
+                self.database.record_sync_result(playlist.playlist_id, success=False, error=failure)
+                raise
+            self.database.record_sync_result(playlist.playlist_id, success=True)
             self.database.upsert_items(playlist.playlist_id, items)
             for row in self.database.pending_items(playlist.playlist_id):
                 if self.runner.cancellation_requested:
@@ -148,6 +170,27 @@ class DownloadManager(QObject):
         self.log_message.emit(
             f"Cleared {count} cached entries for {playlist.name}. Downloaded files were not deleted."
         )
+
+    def save_playlist(self, name: str, url: str, download_dir: str) -> Playlist | None:
+        if self._busy:
+            self.log_message.emit("Finish or cancel the current operation before saving a playlist.")
+            return None
+        return self.database.ensure_playlist(name, url, download_dir)
+
+    def delete_playlist(self, playlist_id: str) -> bool:
+        if self._busy:
+            self.log_message.emit("Finish or cancel the current operation before deleting a playlist.")
+            return False
+
+        playlist = self.database.get_playlist(playlist_id)
+        if playlist is None:
+            return False
+        deleted = self.database.delete_playlist(playlist_id)
+        if deleted:
+            self.log_message.emit(
+                f"Deleted saved playlist {playlist.name}. Downloaded files were not deleted."
+            )
+        return deleted
 
     @staticmethod
     def _log_from(signals: WorkerSignals) -> Callable[[str], None]:
