@@ -41,6 +41,7 @@ class DownloadManager(QObject):
     log_message = Signal(str)
     error = Signal(str)
     busy_changed = Signal(bool)
+    cache_cleared = Signal()
 
     def __init__(self, database: CacheDatabase, runner: YtDlpRunner):
         super().__init__()
@@ -96,8 +97,15 @@ class DownloadManager(QObject):
                     signals.log.emit(f"Cancelled: {item.title}")
                     break
                 except YtDlpError as exc:
-                    self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.FAILED, error=str(exc))
+                    failure = str(exc).strip() or "Unknown yt-dlp error"
+                    self.database.mark_status(
+                        playlist.playlist_id,
+                        item.video_id,
+                        DownloadStatus.FAILED,
+                        error=failure,
+                    )
                     signals.status.emit(item.video_id, DownloadStatus.FAILED.value)
+                    signals.log.emit(f"FAILED [{item.video_id}] {item.title}: {failure}")
                     continue
                 self.database.mark_status(playlist.playlist_id, item.video_id, DownloadStatus.DOWNLOADED)
                 signals.status.emit(item.video_id, DownloadStatus.DOWNLOADED.value)
@@ -124,6 +132,22 @@ class DownloadManager(QObject):
             return
         self.log_message.emit("Cancellation requested…")
         self.runner.cancel()
+
+    def clear_playlist_cache(self, url: str) -> None:
+        if self._busy:
+            self.log_message.emit("Finish or cancel the current operation before clearing history.")
+            return
+
+        playlist = self.database.find_playlist(url)
+        if playlist is None:
+            self.log_message.emit("No cached history found for this playlist.")
+            return
+
+        count = self.database.clear_playlist_history(playlist.playlist_id)
+        self.cache_cleared.emit()
+        self.log_message.emit(
+            f"Cleared {count} cached entries for {playlist.name}. Downloaded files were not deleted."
+        )
 
     @staticmethod
     def _log_from(signals: WorkerSignals) -> Callable[[str], None]:

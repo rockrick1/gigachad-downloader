@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from gigachad_downloader.core.database import CacheDatabase
+from gigachad_downloader.core.database import CacheDatabase, normalize_playlist_url
 from gigachad_downloader.core.models import DownloadStatus, PlaylistItem
 
 
@@ -38,3 +38,48 @@ def test_downloaded_status_survives_playlist_refresh(tmp_path: Path) -> None:
     row = database.list_items(playlist.playlist_id)[0]
     assert row["status"] == DownloadStatus.DOWNLOADED
     assert row["title"] == "Updated title"
+
+
+def test_youtube_playlist_url_variants_share_one_playlist_id(tmp_path: Path) -> None:
+    database = make_database(tmp_path)
+    first = database.ensure_playlist(
+        "Ongaku",
+        "https://www.youtube.com/watch?v=abc123&list=PL_TEST&si=tracking",
+        str(tmp_path),
+    )
+    second = database.ensure_playlist(
+        "Ongaku renamed",
+        "https://www.youtube.com/playlist?list=PL_TEST",
+        str(tmp_path),
+    )
+
+    assert normalize_playlist_url(first.url) == "https://www.youtube.com/playlist?list=PL_TEST"
+    assert first.playlist_id == second.playlist_id
+    assert second.name == "Ongaku renamed"
+
+
+def test_initialize_recovers_interrupted_downloads(tmp_path: Path) -> None:
+    database = make_database(tmp_path)
+    playlist = database.ensure_playlist("Ongaku", "https://example.test/playlist", str(tmp_path))
+    entry = PlaylistItem("abc123", "https://example.test/watch?v=abc123", "Song", 0)
+    database.upsert_items(playlist.playlist_id, [entry])
+    database.mark_status(playlist.playlist_id, entry.video_id, DownloadStatus.DOWNLOADING)
+
+    database.initialize()
+
+    row = database.list_items(playlist.playlist_id)[0]
+    assert row["status"] == DownloadStatus.PENDING
+    assert row["error"] == "Previous download was interrupted"
+
+
+def test_clear_playlist_history_keeps_playlist_metadata(tmp_path: Path) -> None:
+    database = make_database(tmp_path)
+    playlist = database.ensure_playlist("Ongaku", "https://example.test/playlist", str(tmp_path))
+    database.upsert_items(
+        playlist.playlist_id,
+        [PlaylistItem("abc123", "https://example.test/watch?v=abc123", "Song", 0)],
+    )
+
+    assert database.clear_playlist_history(playlist.playlist_id) == 1
+    assert database.list_items(playlist.playlist_id) == []
+    assert database.find_playlist(playlist.url) == playlist

@@ -29,6 +29,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.manager = manager
         self.items_by_id: dict[str, QListWidgetItem] = {}
+        self.log_lines: list[str] = []
         self.setWindowTitle("Gigachad Downloader")
         self.resize(900, 620)
         self._build_ui()
@@ -60,10 +61,12 @@ class MainWindow(QMainWindow):
         self.fetch_button = QPushButton("Fetch playlist")
         self.download_button = QPushButton("Download pending")
         self.cancel_button = QPushButton("Cancel")
+        self.clear_history_button = QPushButton("Clear history")
         self.cancel_button.setEnabled(False)
         actions.addWidget(self.fetch_button)
         actions.addWidget(self.download_button)
         actions.addWidget(self.cancel_button)
+        actions.addWidget(self.clear_history_button)
         actions.addStretch()
         layout.addLayout(actions)
 
@@ -72,6 +75,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.entries, stretch=3)
 
         layout.addWidget(QLabel("Logs"))
+        log_search_row = QHBoxLayout()
+        log_search_row.addWidget(QLabel("Search"))
+        self.log_search = QLineEdit()
+        self.log_search.setPlaceholderText("Filter logs by title, video ID, or error text")
+        log_search_row.addWidget(self.log_search)
+        layout.addLayout(log_search_row)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
         self.logs.setMaximumBlockCount(2000)
@@ -83,12 +92,15 @@ class MainWindow(QMainWindow):
         self.fetch_button.clicked.connect(self._fetch)
         self.download_button.clicked.connect(self._download)
         self.cancel_button.clicked.connect(self.manager.cancel)
+        self.clear_history_button.clicked.connect(self._clear_history)
+        self.log_search.textChanged.connect(self._refresh_logs)
         self.manager.entries_ready.connect(self._show_entries)
         self.manager.status_changed.connect(self._update_status)
         self.manager.progress_changed.connect(self._update_progress)
         self.manager.log_message.connect(self._log)
         self.manager.error.connect(self._show_error)
         self.manager.busy_changed.connect(self._set_busy)
+        self.manager.cache_cleared.connect(self._clear_entries)
 
     def _browse_output(self) -> None:
         directory = choose_directory(self, "Choose download folder", self.output_edit.text().strip())
@@ -117,6 +129,23 @@ class MainWindow(QMainWindow):
         if inputs:
             self.manager.start_download(*inputs)
 
+    def _clear_history(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url:
+            self._show_error("Enter a playlist URL first.")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Clear playlist history",
+            "Clear the cached download history for this playlist?\n\n"
+            "Downloaded files will not be deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.manager.clear_playlist_cache(url)
+
     @Slot(object)
     def _show_entries(self, entries: Iterable[PlaylistItem]) -> None:
         self.entries.clear()
@@ -144,7 +173,24 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _log(self, message: str) -> None:
-        self.logs.appendPlainText(message)
+        self.log_lines.append(message)
+        if len(self.log_lines) > 2000:
+            del self.log_lines[:-2000]
+        self._refresh_logs()
+
+    @Slot()
+    def _refresh_logs(self) -> None:
+        search = self.log_search.text().strip().casefold()
+        visible_lines = [line for line in self.log_lines if not search or search in line.casefold()]
+        self.logs.setPlainText("\n".join(visible_lines))
+        scrollbar = self.logs.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    @Slot()
+    def _clear_entries(self) -> None:
+        self.entries.clear()
+        self.items_by_id.clear()
+        self.statusBar().showMessage("Cache cleared; fetch the playlist to reload entries")
 
     @Slot(str)
     def _show_error(self, message: str) -> None:
@@ -156,4 +202,5 @@ class MainWindow(QMainWindow):
         self.fetch_button.setEnabled(not busy)
         self.download_button.setEnabled(not busy)
         self.cancel_button.setEnabled(busy)
+        self.clear_history_button.setEnabled(not busy)
         self.statusBar().showMessage("Working…" if busy else "Ready")

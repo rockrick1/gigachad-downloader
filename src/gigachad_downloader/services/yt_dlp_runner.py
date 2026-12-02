@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import threading
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -136,12 +137,15 @@ class YtDlpRunner:
         args.append(item.url)
 
         process = self._spawn(args, capture_stderr=False)
+        output_tail: deque[str] = deque(maxlen=20)
         try:
             assert process.stdout is not None
             for line in process.stdout:
                 line = line.rstrip()
                 if log and line:
                     log(line)
+                if line:
+                    output_tail.append(line)
                 if progress:
                     match = re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line)
                     if match:
@@ -153,7 +157,9 @@ class YtDlpRunner:
         if self.cancellation_requested and return_code != 0:
             raise YtDlpCancelled("Download cancelled")
         if return_code != 0:
-            raise YtDlpError(f"Download failed with exit code {return_code}")
+            details = "\n".join(output_tail)
+            suffix = f":\n{details}" if details else ""
+            raise YtDlpError(f"Download failed with exit code {return_code}{suffix}")
 
     def _spawn(self, args: list[str], *, capture_stderr: bool) -> subprocess.Popen[str]:
         process = subprocess.Popen(

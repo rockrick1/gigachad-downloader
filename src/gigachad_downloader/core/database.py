@@ -5,6 +5,7 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .models import DownloadStatus, Playlist, PlaylistItem
 
@@ -13,8 +14,22 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def normalize_playlist_url(url: str) -> str:
+    """Return one stable URL for common YouTube playlist URL variants."""
+    value = url.strip()
+    parsed = urlsplit(value)
+    hostname = (parsed.hostname or "").lower()
+    query = parse_qs(parsed.query)
+    playlist_id = query.get("list", [None])[0]
+    is_youtube = hostname == "youtu.be" or hostname == "youtube.com" or hostname.endswith(".youtube.com")
+    if is_youtube and playlist_id:
+        return f"https://www.youtube.com/playlist?{urlencode({'list': playlist_id})}"
+    return value
+
+
 def playlist_id_for_url(url: str) -> str:
-    return hashlib.sha256(url.strip().encode("utf-8")).hexdigest()[:24]
+    normalized_url = normalize_playlist_url(url)
+    return hashlib.sha256(normalized_url.encode("utf-8")).hexdigest()[:24]
 
 
 class CacheDatabase:
@@ -64,9 +79,23 @@ class CacheDatabase:
                     ON videos (playlist_id, status, position);
                 """
             )
+            connection.execute(
+                """
+                UPDATE videos
+                SET status = ?, error = ?, downloaded_at = NULL
+                WHERE status = ?
+                """,
+                (
+                    DownloadStatus.PENDING,
+                    "Previous download was interrupted",
+                    DownloadStatus.DOWNLOADING,
+                ),
+            )
 
     def ensure_playlist(self, name: str, url: str, download_dir: str) -> Playlist:
-        playlist_id = playlist_id_for_url(url)
+        normalized_url = normalize_playlist_url(url)
+        playlist_id = playlist_id_for_url(normalized_url)
+        playlist_name = name.strip() or "Untitled playlist"
         timestamp = _now()
         with self._connect() as connection:
             connection.execute(
@@ -78,9 +107,20 @@ class CacheDatabase:
                     download_dir = excluded.download_dir,
                     updated_at = excluded.updated_at
                 """,
-                (playlist_id, name.strip() or "Untitled playlist", url.strip(), download_dir, timestamp, timestamp),
+                (playlist_id, playlist_name, normalized_url, download_dir, timestamp, timestamp),
             )
-        return Playlist(playlist_id, name.strip() or "Untitled playlist", url.strip(), download_dir)
+        return Playlist(playlist_id, playlist_name, normalized_url, download_dir)
+
+    def find_playlist(self, url: str) -> Playlist | None:
+        normalized_url = normalize_playlist_url(url)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT id, name, url, download_dir FROM playlists WHERE url = ?",
+                (normalized_url,),
+            ).fetchone()
+        if row is None:
+            return None
+        return Playlist(row["id"], row["name"], row["url"], row["download_dir"])
 
     def upsert_items(self, playlist_id: str, items: Iterable[PlaylistItem]) -> None:
         timestamp = _now()
@@ -121,6 +161,15 @@ class CacheDatabase:
                 """,
                 (playlist_id, DownloadStatus.PENDING, DownloadStatus.FAILED),
             ).fetchall()
+
+    def clear_playlist_history(self, playlist_id: str) -> int:
+        """Delete cached entry history without deleting downloaded files."""
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM videos WHERE playlist_id = ?",
+                (playlist_id,),
+            )
+            return cursor.rowcount
 
     def mark_status(
         self,
