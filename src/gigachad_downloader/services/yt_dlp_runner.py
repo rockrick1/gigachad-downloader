@@ -129,7 +129,7 @@ class YtDlpRunner:
         log: LogCallback | None = None,
     ) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
-        output_template = output_dir / "%(title).200B [%(id)s].%(ext)s"
+        output_template = output_dir / "%(title).200B.%(ext)s"
         args = [
             self.tools.yt_dlp,
             "--newline",
