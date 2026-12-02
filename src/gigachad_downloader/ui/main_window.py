@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PySide6.QtCore import QSettings, Qt, Slot
+from PySide6.QtCore import QSettings, QPoint, Qt, Slot
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -22,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.models import PlaylistItem
+from ..core.models import DownloadStatus, PlaylistItem
 from ..services.auth import CookieMode, CookieSettings, SUPPORTED_BROWSERS
 from ..services.directory_picker import choose_directory, choose_file
 from ..services.download_manager import DownloadManager
@@ -46,6 +48,7 @@ class _EntryRowWidget(QWidget):
         self.set_status(entry.status.value)
         if entry.error:
             self.setToolTip(entry.error)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
     def set_status(self, status: str) -> None:
         self.status_label.setText(f"{status}")
@@ -176,6 +179,8 @@ class MainWindow(QMainWindow):
         layout.addLayout(actions)
 
         self.entries = QListWidget()
+        self.entries.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.entries.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         layout.addWidget(QLabel("Playlist entries"))
         layout.addWidget(self.entries, stretch=3)
 
@@ -210,6 +215,7 @@ class MainWindow(QMainWindow):
         self.download_button.clicked.connect(self._download)
         self.cancel_button.clicked.connect(self.manager.cancel)
         self.clear_history_button.clicked.connect(self._clear_history)
+        self.entries.customContextMenuRequested.connect(self._show_entry_context_menu)
         self.log_search.textChanged.connect(self._refresh_logs)
         self.clear_logs_button.clicked.connect(self._clear_logs)
         self.manager.entries_ready.connect(self._show_entries)
@@ -487,6 +493,45 @@ class MainWindow(QMainWindow):
             self.entry_rows[entry.video_id] = row_widget
         self.statusBar().showMessage(f"Showing {len(self.entry_rows)} cached entries")
 
+    @Slot(QPoint)
+    def _show_entry_context_menu(self, position: QPoint) -> None:
+        if self.manager.busy:
+            return
+
+        clicked_item = self.entries.itemAt(position)
+        if clicked_item is None:
+            return
+        if not clicked_item.isSelected():
+            self.entries.clearSelection()
+            clicked_item.setSelected(True)
+
+        selected_ids = self._selected_entry_ids()
+        if not selected_ids:
+            return
+
+        menu = QMenu(self)
+        mark_downloaded = menu.addAction("Mark as downloaded")
+        mark_pending = menu.addAction("Mark as pending")
+        action = menu.exec(self.entries.viewport().mapToGlobal(position))
+        if action == mark_downloaded:
+            self._mark_selected_entries(DownloadStatus.DOWNLOADED, selected_ids)
+        elif action == mark_pending:
+            self._mark_selected_entries(DownloadStatus.PENDING, selected_ids)
+
+    def _selected_entry_ids(self) -> list[str]:
+        return [
+            str(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.entries.selectedItems()
+            if item.data(Qt.ItemDataRole.UserRole)
+        ]
+
+    def _mark_selected_entries(self, status: DownloadStatus, video_ids: list[str]) -> None:
+        playlist_id = self.playlist_combo.currentData()
+        if not playlist_id:
+            self._show_error("Select a saved playlist before changing entry statuses.")
+            return
+        self.manager.set_entry_status(str(playlist_id), video_ids, status)
+
     @Slot(str, str)
     def _update_status(self, video_id: str, status: str) -> None:
         row_widget = self.entry_rows.get(video_id)
@@ -542,6 +587,10 @@ class MainWindow(QMainWindow):
         self.delete_button.setEnabled(not busy)
         self.auth_group.setEnabled(not busy)
         self.retry_failed_checkbox.setEnabled(not busy)
+        self.trim_silence_checkbox.setEnabled(not busy)
+        self.entries.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu if not busy else Qt.ContextMenuPolicy.NoContextMenu
+        )
         if not busy:
             self._reload_saved_playlists()
         self.statusBar().showMessage("Working…" if busy else "Ready")

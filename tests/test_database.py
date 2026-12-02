@@ -62,6 +62,28 @@ def test_pending_items_can_skip_failed_entries(tmp_path: Path) -> None:
     assert pending_only_ids == ["pending"]
 
 
+def test_mark_statuses_updates_selected_entries(tmp_path: Path) -> None:
+    database = make_database(tmp_path)
+    playlist = database.ensure_playlist("Ongaku", "https://example.test/playlist", str(tmp_path))
+    entries = [
+        PlaylistItem("one", "https://example.test/watch?v=one", "One", 0),
+        PlaylistItem("two", "https://example.test/watch?v=two", "Two", 1),
+        PlaylistItem("three", "https://example.test/watch?v=three", "Three", 2),
+    ]
+    database.upsert_items(playlist.playlist_id, entries)
+
+    assert database.mark_statuses(
+        playlist.playlist_id,
+        ["one", "three", "three"],
+        DownloadStatus.DOWNLOADED,
+    ) == 2
+
+    rows = {row["video_id"]: row for row in database.list_items(playlist.playlist_id)}
+    assert rows["one"]["status"] == DownloadStatus.DOWNLOADED
+    assert rows["two"]["status"] == DownloadStatus.PENDING
+    assert rows["three"]["status"] == DownloadStatus.DOWNLOADED
+
+
 def test_youtube_playlist_url_variants_share_one_playlist_id(tmp_path: Path) -> None:
     database = make_database(tmp_path)
     first = database.ensure_playlist(

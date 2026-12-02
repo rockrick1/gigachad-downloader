@@ -301,6 +301,30 @@ class CacheDatabase:
                 (status, output_path, error, downloaded_at, playlist_id, video_id),
             )
 
+    def mark_statuses(
+        self,
+        playlist_id: str,
+        video_ids: Iterable[str],
+        status: DownloadStatus,
+    ) -> int:
+        """Set one status for several cached entries in one transaction."""
+        unique_ids = list(dict.fromkeys(video_ids))
+        if not unique_ids:
+            return 0
+
+        placeholders = ", ".join("?" for _ in unique_ids)
+        downloaded_at = _now() if status == DownloadStatus.DOWNLOADED else None
+        with self._connect() as connection:
+            cursor = connection.execute(
+                f"""
+                UPDATE videos
+                SET status = ?, error = NULL, downloaded_at = ?
+                WHERE playlist_id = ? AND video_id IN ({placeholders})
+                """,
+                (status, downloaded_at, playlist_id, *unique_ids),
+            )
+            return cursor.rowcount
+
     @staticmethod
     def _playlist_from_row(row: sqlite3.Row) -> Playlist:
         return Playlist(

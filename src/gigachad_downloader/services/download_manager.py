@@ -183,6 +183,22 @@ class DownloadManager(QObject):
     def set_cookies(self, cookies: CookieSettings) -> None:
         self.runner.set_cookies(cookies)
 
+    def set_entry_status(
+        self,
+        playlist_id: str,
+        video_ids: list[str],
+        status: DownloadStatus,
+    ) -> int:
+        if self._busy:
+            self.log_message.emit("Finish or cancel the current operation before changing entry statuses.")
+            return 0
+
+        count = self.database.mark_statuses(playlist_id, video_ids, status)
+        if count:
+            self.entries_ready.emit(self.database.cached_items(playlist_id))
+            self.log_message.emit(f"Marked {count} entries as {status.value}.")
+        return count
+
     def clear_playlist_cache(self, url: str) -> None:
         if self._busy:
             self.log_message.emit("Finish or cancel the current operation before clearing history.")
