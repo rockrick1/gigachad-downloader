@@ -85,6 +85,8 @@ Run the updater again; it restores executable permissions. If a binary was copie
 
 Update yt-dlp first. If the stable release is affected, try the nightly channel. Keep Deno updated alongside yt-dlp because it is used for YouTube JavaScript challenges.
 
+The application enables yt-dlp's `ejs:github` remote component when Deno is available. This allows yt-dlp to download the matching external challenge-solver script from the official `yt-dlp/ejs` release. The first YouTube operation after an update therefore needs network access to GitHub; if that access is blocked, the log may report that only storyboard/image formats are available.
+
 ## Security and repository rules
 
 - Do not commit cookie files, browser profiles, or other authentication data.

@@ -66,3 +66,5 @@ The `Authentication` section supports two ways to provide YouTube session cookie
 - `Cookie file` accepts a Netscape-format `cookies.txt` file. The application stores only its path, not the cookie contents.
 
 The selected authentication mode is persisted in the application settings and is applied to both playlist refreshes and downloads. `Test authentication` fetches playlist metadata without downloading media. Do not commit cookie files or browser profile data to the repository.
+
+The app also enables yt-dlp's external YouTube EJS challenge solver when Deno is available. yt-dlp downloads the matching solver from the official `yt-dlp/ejs` GitHub release when needed, so the first YouTube operation requires network access in addition to YouTube access.

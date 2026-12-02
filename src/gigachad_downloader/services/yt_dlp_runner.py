@@ -60,7 +60,15 @@ class YtDlpRunner:
 
     def _runtime_args(self) -> list[str]:
         if self.tools.deno:
-            return ["--js-runtimes", f"deno:{self.tools.deno}"]
+            return [
+                "--js-runtimes",
+                f"deno:{self.tools.deno}",
+                # yt-dlp's standalone binary does not include the external
+                # YouTube EJS challenge solver. Allow it to fetch the
+                # version-matched solver from the official yt-dlp/ejs release.
+                "--remote-components",
+                "ejs:github",
+            ]
         return []
 
     def fetch_playlist(self, playlist_url: str, log: LogCallback | None = None) -> list[PlaylistItem]:
@@ -127,6 +135,11 @@ class YtDlpRunner:
             "--newline",
             "--no-warnings",
             "--no-playlist",
+            # Some videos/clients do not expose yt-dlp's preferred default
+            # combination. Prefer an audio-only stream, but fall back to the
+            # best available stream so -x can still extract MP3 audio.
+            "--format",
+            "bestaudio/best",
             "-x",
             "--audio-format",
             "mp3",
