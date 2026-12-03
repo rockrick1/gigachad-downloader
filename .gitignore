@@ -12,7 +12,8 @@ dist/
 
 # Local application data and development output
 data/
-tools/
+tools/*
+!tools/README.md
 *.sqlite3
 *.sqlite3-*
 
