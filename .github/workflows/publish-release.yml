@@ -79,11 +79,6 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          case "$RELEASE_TAG" in
-            v*) ;;
-            *) echo "The release tag must start with v, for example v0.1.0" >&2; exit 1 ;;
-          esac
-
           if [ -z "$RELEASE_NAME" ]; then
             RELEASE_NAME="$RELEASE_TAG"
           fi

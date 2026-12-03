@@ -50,7 +50,7 @@ Provide:
 
 - `linux_build_run_id`: the numeric ID from the successful Linux build URL.
 - `windows_build_run_id`: the numeric ID from the successful Windows build URL.
-- `tag`: an existing Git tag, such as `v0.1.0`. The tag must already exist because the workflow uses `--verify-tag`.
+- `tag`: an existing Git tag, such as `v0.1.0` or `0.1.0`. The tag must already exist because the workflow uses `--verify-tag`.
 - `release_name`: optional display title; it defaults to the tag.
 
 The publishing workflow downloads both artifacts from exactly those build runs, verifies their SHA-256 files, and creates a new GitHub Release containing the Linux tarball, Windows ZIP, and both checksums. It does not rebuild the applications.
