@@ -36,7 +36,7 @@ python3 scripts/update_tools.py
 
 Use `--dry-run` to inspect the releases without changing files, or `--channel nightly` to use the yt-dlp nightly channel.
 
-The application looks for `yt-dlp`, `ffmpeg`, `ffprobe`, and `deno` on `PATH` first, then falls back to the platform-specific `tools/` directory. Set `GIGACHAD_TOOLS_DIR` to explicitly prefer a custom tool directory. The exact per-platform tool layout is documented in `tools/README.md`.
+The application looks for `yt-dlp`, `ffmpeg`, `ffprobe`, and `deno` on `PATH` first, then falls back to the platform-specific `tools/` directory. Set `GIGACHAD_TOOLS_DIR` to explicitly prefer a custom tool directory. The exact per-platform tool layout is documented in [tools/README.md](tools/README.md)
 
 Developer tool maintenance is documented in [docs/developer-tools.md](docs/developer-tools.md).
 
