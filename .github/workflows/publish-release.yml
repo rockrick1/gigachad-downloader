@@ -54,8 +54,24 @@ jobs:
           test -f release/linux/GigachadDownloader-linux-x86_64.tar.gz.sha256
           test -f release/windows/GigachadDownloader-windows-x86_64.zip
           test -f release/windows/GigachadDownloader-windows-x86_64.zip.sha256
-          (cd release/linux && sha256sum --check GigachadDownloader-linux-x86_64.tar.gz.sha256)
-          (cd release/windows && sha256sum --check GigachadDownloader-windows-x86_64.zip.sha256)
+
+          verify_checksum() {
+            archive="$1"
+            checksum_file="$2"
+            expected="$(awk 'NR == 1 {print $1}' "$checksum_file")"
+            actual="$(sha256sum "$archive" | awk '{print $1}')"
+            test "$expected" = "$actual"
+          }
+
+          # Read only the digest from the checksum file. This supports both
+          # old artifacts whose file entry included the build path and newer
+          # artifacts whose entry contains only the archive name.
+          verify_checksum \
+            release/linux/GigachadDownloader-linux-x86_64.tar.gz \
+            release/linux/GigachadDownloader-linux-x86_64.tar.gz.sha256
+          verify_checksum \
+            release/windows/GigachadDownloader-windows-x86_64.zip \
+            release/windows/GigachadDownloader-windows-x86_64.zip.sha256
 
       - name: Publish GitHub Release
         env:
