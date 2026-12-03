@@ -1,0 +1,95 @@
+name: Build Linux bundle
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pyinstaller
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Download yt-dlp and Deno
+        run: python scripts/update_tools.py --target linux-x86_64
+
+      - name: Download static FFmpeg tools
+        env:
+          FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz
+        run: |
+          mkdir -p tools/linux-x86_64 "$RUNNER_TEMP/ffmpeg"
+          curl --fail --location --retry 3 "$FFMPEG_URL" \
+            --output "$RUNNER_TEMP/ffmpeg.tar.xz"
+          tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP/ffmpeg"
+
+          ffmpeg_bin="$(find "$RUNNER_TEMP/ffmpeg" -type f -name ffmpeg -print -quit)"
+          ffprobe_bin="$(find "$RUNNER_TEMP/ffmpeg" -type f -name ffprobe -print -quit)"
+          test -n "$ffmpeg_bin"
+          test -n "$ffprobe_bin"
+          cp "$ffmpeg_bin" tools/linux-x86_64/ffmpeg
+          cp "$ffprobe_bin" tools/linux-x86_64/ffprobe
+          chmod +x tools/linux-x86_64/ffmpeg tools/linux-x86_64/ffprobe
+
+      - name: Build PyInstaller application
+        run: |
+          rm -rf build dist
+          python -m PyInstaller \
+            --clean \
+            --noconfirm \
+            --onedir \
+            --windowed \
+            --name GigachadDownloader \
+            --paths src \
+            src/gigachad_downloader/__main__.py
+
+      - name: Add external tools to application bundle
+        run: |
+          mkdir -p dist/GigachadDownloader/tools/linux-x86_64
+          cp tools/linux-x86_64/yt-dlp \
+             tools/linux-x86_64/deno \
+             tools/linux-x86_64/ffmpeg \
+             tools/linux-x86_64/ffprobe \
+             dist/GigachadDownloader/tools/linux-x86_64/
+          chmod +x dist/GigachadDownloader/tools/linux-x86_64/*
+
+      - name: Verify bundled tools
+        run: |
+          dist/GigachadDownloader/tools/linux-x86_64/yt-dlp --version
+          dist/GigachadDownloader/tools/linux-x86_64/deno --version
+          dist/GigachadDownloader/tools/linux-x86_64/ffmpeg -version | head -n 1
+          dist/GigachadDownloader/tools/linux-x86_64/ffprobe -version | head -n 1
+
+      - name: Create release archive
+        run: |
+          mkdir -p release
+          tar -czf release/GigachadDownloader-linux-x86_64.tar.gz \
+            -C dist GigachadDownloader
+          sha256sum release/GigachadDownloader-linux-x86_64.tar.gz \
+            > release/GigachadDownloader-linux-x86_64.tar.gz.sha256
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GigachadDownloader-linux-x86_64
+          path: release/
+          if-no-files-found: error
