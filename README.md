@@ -1,18 +1,12 @@
 # Gigachad Downloader
 
-A Linux-first, Windows-compatible desktop downloader for YouTube playlists.
+A desktop downloader for YouTube playlists in mp3.
 
-The project is intentionally split into a framework-independent core, external-tool services, and a PySide6 UI:
-
-- `core/` contains models, paths, and the SQLite cache.
-- `services/` contains yt-dlp/toolchain integration and the sequential download manager.
-- `ui/` contains the graphical interface only.
-
-The old Godot implementation lives in the sibling `gigachad-downloader` directory and is kept as reference material. This project does not copy its Godot assets or `.godot` state.
+The project is split into a framework-independent core, external-tool services, and a PySide6 UI.
 
 ## Development setup
 
-Linux/macOS:
+### Linux:
 
 ```bash
 python3 -m venv .venv
@@ -20,7 +14,7 @@ python3 -m venv .venv
 .venv/bin/python -m gigachad_downloader
 ```
 
-Windows PowerShell:
+### Windows PowerShell:
 
 ```powershell
 py -m venv .venv
@@ -46,9 +40,9 @@ The application looks for `yt-dlp`, `ffmpeg`, `ffprobe`, and `deno` on `PATH` fi
 
 Developer tool maintenance is documented in [docs/developer-tools.md](docs/developer-tools.md).
 
-## Saved playlists
+## Saving playlists
 
-Use the `Save` button to keep a playlist name, URL, and download folder in the local SQLite database. Select it from the `Saved playlist` dropdown on later runs; the fields are restored automatically.
+Use the `Save` button to keep a playlist name, URL, and download folder in the local SQLite database. Select it from the `Saved playlist` dropdown on later runs; the fields and entries are restored automatically.
 
 - `Refresh playlist` fetches the current playlist entries without downloading them.
 - `Download new` refreshes the playlist and downloads only pending or failed entries.
