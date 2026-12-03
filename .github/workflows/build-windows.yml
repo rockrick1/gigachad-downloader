@@ -1,0 +1,106 @@
+name: Build Windows bundle
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pyinstaller
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Download yt-dlp and Deno
+        run: python scripts/update_tools.py --target windows-x86_64
+
+      - name: Download FFmpeg tools
+        env:
+          FFMPEG_URL: https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+
+          $ffmpeg = Get-ChildItem -Path $extract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path $extract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if ($null -eq $ffmpeg -or $null -eq $ffprobe) {
+            throw "The FFmpeg archive did not contain ffmpeg.exe and ffprobe.exe"
+          }
+
+          New-Item -ItemType Directory -Force -Path "tools/windows-x86_64" | Out-Null
+          Copy-Item $ffmpeg.FullName "tools/windows-x86_64/ffmpeg.exe"
+          Copy-Item $ffprobe.FullName "tools/windows-x86_64/ffprobe.exe"
+
+      - name: Build PyInstaller application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+          python -m PyInstaller `
+            --clean `
+            --noconfirm `
+            --onedir `
+            --windowed `
+            --name GigachadDownloader `
+            --paths src `
+            src/gigachad_downloader/__main__.py
+
+      - name: Add external tools to application bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dist/GigachadDownloader/tools/windows-x86_64" | Out-Null
+          Copy-Item tools/windows-x86_64/yt-dlp.exe, `
+                    tools/windows-x86_64/deno.exe, `
+                    tools/windows-x86_64/ffmpeg.exe, `
+                    tools/windows-x86_64/ffprobe.exe `
+                    -Destination "dist/GigachadDownloader/tools/windows-x86_64"
+
+      - name: Verify bundled tools
+        shell: pwsh
+        run: |
+          & dist/GigachadDownloader/tools/windows-x86_64/yt-dlp.exe --version
+          & dist/GigachadDownloader/tools/windows-x86_64/deno.exe --version
+          & dist/GigachadDownloader/tools/windows-x86_64/ffmpeg.exe -version | Select-Object -First 1
+          & dist/GigachadDownloader/tools/windows-x86_64/ffprobe.exe -version | Select-Object -First 1
+
+      - name: Create release archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $archive = "release/GigachadDownloader-windows-x86_64.zip"
+          Compress-Archive -Path dist/GigachadDownloader -DestinationPath $archive -CompressionLevel Optimal
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  GigachadDownloader-windows-x86_64.zip" | `
+            Set-Content -Path "$archive.sha256" -Encoding ascii -NoNewline
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GigachadDownloader-windows-x86_64
+          path: release/
+          if-no-files-found: error

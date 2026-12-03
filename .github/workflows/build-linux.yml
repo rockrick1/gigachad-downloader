@@ -84,8 +84,8 @@ jobs:
           mkdir -p release
           tar -czf release/GigachadDownloader-linux-x86_64.tar.gz \
             -C dist GigachadDownloader
-          sha256sum release/GigachadDownloader-linux-x86_64.tar.gz \
-            > release/GigachadDownloader-linux-x86_64.tar.gz.sha256
+          (cd release && sha256sum GigachadDownloader-linux-x86_64.tar.gz \
+            > GigachadDownloader-linux-x86_64.tar.gz.sha256)
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4

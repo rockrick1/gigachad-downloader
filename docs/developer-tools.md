@@ -42,17 +42,18 @@ Supported targets are `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `window
 
 The updater downloads official release assets, writes them to temporary files, and atomically replaces the destination binary only after the download completes. On Linux it also restores executable permissions.
 
-## Publish a Linux build
+## Publish a release
 
-The `Build Linux bundle` workflow creates a tested tarball artifact but does not publish a release automatically. To publish a selected build, open the separate `Publish Linux release` workflow and choose `Run workflow`.
+The `Build Linux bundle` and `Build Windows bundle` workflows create tested artifacts but do not publish a release automatically. To publish selected builds, open the `Publish release` workflow and choose `Run workflow`.
 
 Provide:
 
-- `build_run_id`: the numeric ID from the successful build URL, such as `/actions/runs/123456789`.
+- `linux_build_run_id`: the numeric ID from the successful Linux build URL.
+- `windows_build_run_id`: the numeric ID from the successful Windows build URL.
 - `tag`: an existing Git tag, such as `v0.1.0`. The tag must already exist because the workflow uses `--verify-tag`.
 - `release_name`: optional display title; it defaults to the tag.
 
-The publishing workflow downloads the artifact from exactly that build run, verifies its SHA-256 file, and creates a new GitHub Release containing the tarball and checksum. It does not rebuild the application.
+The publishing workflow downloads both artifacts from exactly those build runs, verifies their SHA-256 files, and creates a new GitHub Release containing the Linux tarball, Windows ZIP, and both checksums. It does not rebuild the applications.
 
 ## Platform layout
 
