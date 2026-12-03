@@ -1,0 +1,64 @@
+name: Publish Linux release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Successful Build Linux bundle run ID (from /actions/runs/<ID>)"
+        required: true
+        type: string
+      tag:
+        description: "Existing Git tag to release, for example v0.1.0"
+        required: true
+        type: string
+      release_name:
+        description: "Optional release title; defaults to the tag"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-linux:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download artifact from the selected build
+        uses: actions/download-artifact@v4
+        with:
+          name: GigachadDownloader-linux-x86_64
+          path: release
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.build_run_id }}
+
+      - name: Verify downloaded artifact
+        run: |
+          test -f release/GigachadDownloader-linux-x86_64.tar.gz
+          test -f release/GigachadDownloader-linux-x86_64.tar.gz.sha256
+          sha256sum --check release/GigachadDownloader-linux-x86_64.tar.gz.sha256
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_NAME: ${{ inputs.release_name }}
+        run: |
+          case "$RELEASE_TAG" in
+            v*) ;;
+            *) echo "The release tag must start with v, for example v0.1.0" >&2; exit 1 ;;
+          esac
+
+          if [ -z "$RELEASE_NAME" ]; then
+            RELEASE_NAME="$RELEASE_TAG"
+          fi
+
+          gh release create "$RELEASE_TAG" \
+            release/GigachadDownloader-linux-x86_64.tar.gz \
+            release/GigachadDownloader-linux-x86_64.tar.gz.sha256 \
+            --verify-tag \
+            --title "$RELEASE_NAME" \
+            --generate-notes
