@@ -31,11 +31,20 @@ Use the yt-dlp nightly channel when YouTube changes have broken the stable relea
 python3 scripts/update_tools.py --tool yt-dlp --channel nightly
 ```
 
+To download binaries for another platform, specify an explicit target. For example, from Linux you can populate the Windows x86_64 bundle:
+
+```bash
+python3 scripts/update_tools.py --target windows-x86_64 --dry-run
+python3 scripts/update_tools.py --target windows-x86_64
+```
+
+Supported targets are `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `windows-aarch64`, `macos-x86_64`, and `macos-aarch64`. The target controls both the output directory and the release assets; the updater does not need to run on the target operating system.
+
 The updater downloads official release assets, writes them to temporary files, and atomically replaces the destination binary only after the download completes. On Linux it also restores executable permissions.
 
 ## Platform layout
 
-The updater chooses the directory from the current operating system and architecture:
+The updater chooses the directory from the current operating system and architecture unless `--target` is supplied:
 
 ```text
 tools/

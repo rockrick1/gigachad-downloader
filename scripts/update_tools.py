@@ -21,13 +21,32 @@ from typing import Any
 
 GITHUB_API = "https://api.github.com"
 USER_AGENT = "gigachad-downloader-tool-updater/0.1"
+SUPPORTED_TARGETS = (
+    "linux-x86_64",
+    "linux-aarch64",
+    "windows-x86_64",
+    "windows-aarch64",
+    "macos-x86_64",
+    "macos-aarch64",
+)
 
 
 class UpdaterError(RuntimeError):
     pass
 
 
-def platform_target() -> tuple[str, str, str]:
+def platform_target(target: str | None = None) -> tuple[str, str, str]:
+    if target:
+        try:
+            system, machine = target.split("-", 1)
+        except ValueError as exc:
+            raise UpdaterError(f"Invalid target {target!r}") from exc
+        if target not in SUPPORTED_TARGETS:
+            raise UpdaterError(
+                f"Unsupported target {target!r}; choose one of: {', '.join(SUPPORTED_TARGETS)}"
+            )
+        return target, system, machine
+
     system = {
         "linux": "linux",
         "win32": "windows",
@@ -219,6 +238,11 @@ def parse_args() -> argparse.Namespace:
         default="stable",
         help="yt-dlp release channel (Deno always uses its stable release)",
     )
+    parser.add_argument(
+        "--target",
+        choices=SUPPORTED_TARGETS,
+        help="Target platform/architecture (defaults to the current machine)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Resolve releases without downloading")
     parser.add_argument(
         "--project-root",
@@ -232,9 +256,10 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     arguments = parse_args()
     try:
-        target, system, machine = platform_target()
+        target, system, machine = platform_target(arguments.target)
         tool_directory = arguments.project_root / "tools" / target
-        tool_directory.mkdir(parents=True, exist_ok=True)
+        if not arguments.dry_run:
+            tool_directory.mkdir(parents=True, exist_ok=True)
         print(f"Target: {target}")
         print(f"Tools directory: {tool_directory}")
         if "yt-dlp" in arguments.tool:
